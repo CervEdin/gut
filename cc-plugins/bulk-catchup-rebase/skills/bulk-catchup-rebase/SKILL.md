@@ -363,9 +363,16 @@ Find where each difference comes from, in this order:
 
 Then:
 
-- **Generated files** (KPI JSON and similar): take the merge's version with
-  `git checkout $sha -- <paths>`. This agrees with the rule to regenerate and
-  never take a side, because the merge holds the regenerated output.
+- **Generated files:** a strong indication is a text file that the repo marks
+  binary in `.gitattributes`: `git check-attr binary -- <path>` prints `set`,
+  while `file -b --mime-encoding <path>` prints a text encoding. Weigh that with
+  the cues in `resolve-merge-conflicts`, such as a `DO NOT EDIT` header or a
+  `gen/` path, and with what the project's build generates, such as KPI JSON.
+  Regenerate them from the sources at `HEAD`, as `resolve-merge-conflicts` does
+  for any artifact. Where they still differ from the merge, the merge committed
+  stale output: keep the regenerated files, and tell the user which merge was
+  stale. Those paths then differ from this merge by design, so leave them out of
+  its tree check: `git diff --quiet $sha HEAD -- . ':!<path>'`.
 - **Other files:** send them to the resolver sub-agent or to the user. Do not
   take the merge's version without review.
 
