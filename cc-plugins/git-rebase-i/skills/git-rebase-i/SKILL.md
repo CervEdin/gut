@@ -59,8 +59,13 @@ Every operation runs the same way. The recipes below only differ in the actions.
    the todo, and fails the rebase before it starts if a commit has no todo line.
    The rebase pauses at a final `break`: the new history is on a detached HEAD
    and the branch has not moved.
-4. **Check, then finish.** `git rebase-i-check`. Paste the whole report into
-   your reply and compare it with step 2. If it matches and ends with
+4. **Check, then finish.** `git rebase-i-check`. Compare the report with step 2,
+   and put it into your reply as markdown. Give one bullet per commit saying
+   what changed, in words: "message reworded", "dropped", "`debug.log` removed",
+   "unchanged". Under a commit whose message changed, show the change as a
+   `diff` block with the message lines from the range-diff. Follow it with one
+   line each for the tree, notes, signatures, authors and branches, and every
+   `WARN` line with what it means. If the report matches and ends with
    `result ok`, run the `next` command it prints,
    `git -c notes.rewriteRef='refs/notes/*' rebase --continue`: the branch moves,
    `--update-refs` moves the branches inside the range, and the notes are copied
@@ -273,4 +278,5 @@ skill allows by hand.
   autosquash on for every `git rebase -i`; keep it.
 - **Signatures do not survive a rewrite.** Prep warns when the range has signed
   commits; pass `-S` to the rebase if the user signs, or say that they are gone.
-- **The report, not a summary.** The check's output goes into the reply whole.
+- **The report, as markdown.** The check's output goes into the reply in words,
+  with message changes as a `diff` block.
