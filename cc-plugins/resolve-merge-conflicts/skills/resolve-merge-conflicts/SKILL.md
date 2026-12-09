@@ -315,7 +315,7 @@ behind because your side had touched the neighbouring lines — the fix is
 mechanical, and the report says so. It stops being mechanical when both sides
 have a claim on what the line should do.
 
-## 4. Verify before staging
+## 4. Verify before committing
 
 After resolving but before `git add`:
 
@@ -341,9 +341,12 @@ they appear in `git diff AUTO_MERGE` — not grouped by file type, component, or
 importance. Diff order is the natural reading order the user can follow along
 with.
 
-**Run the project's build or typecheck before staging.** A clean text check does
-not mean a clean build, and rerere caches whatever you commit — including a
-broken resolution. Run this on the _unstaged_ working tree, before `git add`:
+### a. Run a check
+
+Run it before committing: stage the resolution and run `git test`, which tests
+the staged tree in place. rerere records the resolution when you commit, a
+broken one included. Run the `git test` command line the caller gives. Otherwise
+run a light check, such as a compile, as `git test --verify='<cmd>'`:
 
 ```bash
 go build ./...             # Go
@@ -352,10 +355,14 @@ npm run typecheck          # JS / TS
 cargo check                # Rust
 ```
 
+Run the project's full check, plain `git test` with its `test.verify`, only when
+the user asks for full validation: it can take a minute or more per tree. Use
+the same check at every stop.
+
 ## 4.5. Document the resolution
 
-Before staging, write a forensic record of what you did and why. This forces a
-reasoned decision before committing and creates an audit trail for later.
+Before committing, write a forensic record of what you did and why. This forces
+a reasoned decision before committing and creates an audit trail for later.
 
 ```sh
 git diff AUTO_MERGE > $WORKDIR/resolution.diff
@@ -384,8 +391,7 @@ Write `$WORKDIR/resolution-summary.md` covering each conflict region:
 a cached resolution, the reasoning already happened when the resolution was
 first recorded — don't re-derive it from scratch. Three quick checks are enough:
 
-1. The build (and tests/lint, where the project runs them) passes green on the
-   replayed result.
+1. The check (§4a) passes on the replayed result.
 2. The replayed hunk looks reasonable — skim it in context; nothing obviously
    references a symbol or behavior the surrounding code no longer has.
 3. The source resolution read the history right — find where it was first
@@ -505,7 +511,7 @@ it started as:
   it require reconciling behavior or intent from both sides? Say which, and for
   the latter, say why. This is the signal a caller needs to decide whether the
   stop needs a second pair of eyes — provenance and conflict type don't tell it.
-- **Build** — the verify command you ran and its result.
+- **Check** — the `git test` command line you ran and its result.
 - **Anomalies** — anything outside the strategies in §3: a dirty or surprising
   state, a conflict shape you had to improvise for, or a resolution you are not
   confident in. A `modify/delete` resolved via §3e is not by itself an anomaly —

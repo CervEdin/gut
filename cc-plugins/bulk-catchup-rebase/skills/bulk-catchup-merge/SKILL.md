@@ -75,7 +75,7 @@ refs look stale, say so and ask the user whether to fetch before anything
 starts; never fetch on your own initiative.
 
 If `bulk-catchup-rebase` invoked this skill, it has already run the probe and
-the clean-build check — skip straight to the loop.
+the check at the tip — skip straight to the loop.
 
 Before starting the iterative loop, get a quick read on what the conflict
 landscape actually looks like:
@@ -96,12 +96,16 @@ probe result, not the size of the gap, is the decision point.
 
 If the probe showed conflicts, note what you saw and proceed to the loop.
 
-**Verify the branch's own build is clean before starting the loop.** If the
-branch is already broken at HEAD, no compile gate during the iterative loop is
-trustworthy — you cannot tell whether a new build break comes from a merge or
-was pre-existing. Ideally every commit on the branch is bisectable, but that is
-not a hard requirement here — what _is_ required is a clean build at the branch
-tip before the loop starts.
+**Check the branch tip before starting the loop.** If the tip already fails, no
+check during the loop is trustworthy — you cannot tell whether a new failure
+comes from a merge or was pre-existing. Ideally every commit on the branch
+passes the project's full check, but that is not a hard requirement here — what
+_is_ required is that the tip passes the check every stop will run.
+
+Settle that check here. Propose a light command to the user, such as a build, a
+typecheck or a fast lint, and run it on the tip as
+`git test --verify='<cmd>' HEAD^!`. Give every stop the same command line. Run
+plain `git test`, the project's full check, only when the user asks for it.
 
 ## Iterative merge with rerere
 
@@ -204,8 +208,8 @@ happened when the resolution was first recorded.
    stronger model only for a stop that already looks hard — and tell it to use
    the `resolve-merge-conflicts` skill to handle the stop end-to-end: read both
    sides, resolve it — or, for a rerere replay, run that skill's quick sanity
-   checks (build, reasonableness, and the source resolution's recorded
-   reasoning) rather than re-deriving it — build-verify on the unstaged tree,
+   checks (the check settled at the tip, reasonableness, and the source
+   resolution's recorded reasoning) rather than re-deriving it — run that check,
    write the summary, stage, commit, and record the git note. Delegating keeps
    the heavy diff-reading out of this loop's context; the sub-agent returns a
    compact report instead of flooding the orchestration layer.
@@ -222,7 +226,7 @@ happened when the resolution was first recorded.
    classification. Require it to report back — provenance (hand-resolved vs.
    rerere-replayed, and which cached resolution if identifiable), Judgment
    (mechanical vs. reconciled behavior from both sides — this is what step 2
-   below actually paces on, not provenance), the build result, anomalies (a
+   below actually paces on, not provenance), the Check result, anomalies (a
    surprising state, a resolution it isn't confident in), and the commit it
    created — or that it is **blocked** and why.
 
@@ -254,10 +258,10 @@ happened when the resolution was first recorded.
    Treating "not rerere-resolved" itself as the non-trivial trigger stops the
    loop at nearly every conflict during a first pass and at every add/delete —
    exactly the opposite of what the loop exists to do. Instead, read the
-   resolver's **Judgment** field (see that skill's report section) alongside
-   build and anomalies:
+   resolver's **Judgment** field (see that skill's report section) alongside the
+   Check result and anomalies:
 
-   - **Trivial** — build passed, no anomalies, and Judgment says mechanical
+   - **Trivial** — the check passed, no anomalies, and Judgment says mechanical
      (this covers a clean rerere replay _and_ a hand resolution that was an
      unambiguous accept-one-side, an artifact regen, a no-stakes add/delete, or
      a build fix in a conflict-free file that only carries one side's own change
@@ -265,7 +269,7 @@ happened when the resolution was first recorded.
      waiting.
    - **Non-trivial** — the resolution is genuinely ambiguous: Judgment says it
      reconciled behavior or intent from both sides, or more than one resolution
-     was defensible and the resolver picked one; the build is still red; the
+     was defensible and the resolver picked one; the check still fails; the
      resolver flagged an anomaly or is **blocked**. Stop and surface the report
      and the committed resolution (`git show`, or the git note) for explicit
      approval. A committed resolution is fully reversible — reset it if you
@@ -274,7 +278,7 @@ happened when the resolution was first recorded.
    Touching a file outside the conflicted set is not a pause trigger on its own.
    A merge can leave a conflict-free file uncompilable
    (`resolve-merge-conflicts` §3f); when the fix follows the incoming side's
-   change and the build goes green, that is the mechanical case above, and it
+   change and the check passes, that is the mechanical case above, and it
    belongs in the one-line summary with the file named. Pausing there is the
    "not rerere-resolved" mistake in another shape: the loop stops at every step
    that took any work, instead of at the ones where the resolver had to choose.
@@ -284,7 +288,7 @@ happened when the resolution was first recorded.
    by itself.
 
    **In-session pauses are binding regardless.** If the user told you to stop,
-   stop and surface state — a green build and a clean rerere replay are not
+   stop and surface state — a passing check and a clean rerere replay are not
    approval to continue. The loop has the strongest "barrel through" momentum,
    which is exactly where a pause instruction is most easily overridden by
    accident.
@@ -429,7 +433,7 @@ git diff
 ```
 
 If after orientation an approach is not converging — same error recurring,
-command doing the wrong thing, merges failing the build — bring the situation to
+command doing the wrong thing, merges failing the check — bring the situation to
 the user. If the question is genuinely a knowledge gap (e.g., "what does this
 merge error mean?"), consulting the advisor is fine, but most of the time the
 right escalation is to the user.

@@ -174,20 +174,24 @@ property. Report this and stop; do not rebase. If it fails, continue at Step 1.
 
 If the probe showed conflicts, note what you saw and proceed to Step 1.
 
-**Verify the branch's own build is clean before starting the loop.** If the
-branch is already broken at HEAD, no compile gate during the iterative loop is
-trustworthy — you cannot tell whether a new build break comes from a merge or
-was pre-existing. Ideally every commit on the branch is bisectable, but that is
-not a hard requirement here — what _is_ required is a clean build at the branch
-tip before the loop starts.
+**Check the branch tip before starting the loop.** If the tip already fails, no
+check during the loop is trustworthy — you cannot tell whether a new failure
+comes from a merge or was pre-existing. Ideally every commit on the branch
+passes the project's full check, but that is not a hard requirement here — what
+_is_ required is that the tip passes the check every stop will run.
+
+Settle that check here. Propose a light command to the user, such as a build, a
+typecheck or a fast lint, and run it on the tip as
+`git test --verify='<cmd>' HEAD^!`. Give every stop the same command line. Run
+plain `git test`, the project's full check, only when the user asks for it.
 
 ## Step 1: Iterative merge with rerere
 
 Invoke the `bulk-catchup-merge` skill to run the iterative merge loop. Tell it
 that `bulk-catchup-rebase` is driving and a rebase follows, so that it:
 
-- skips its orientation (Step 0 above already ran the probe and the clean-build
-  check),
+- skips its orientation (Step 0 above already ran the probe and the check at the
+  tip),
 - stops after the loop and returns, and does **not** take its final merge of
   `origin/HEAD` — Step 2 captures the merges the loop committed, and an extra
   merge would change that list,
@@ -300,12 +304,11 @@ replayed, so it is information, not the decision. The check after the iteration
 decides. The sub-agent reads both sides — for a replay it runs the quick sanity
 checks rather than a full re-derivation: rerere matches on text fingerprints, so
 a clean text resolution can still reference a symbol the surrounding upstream
-delta removed in a different file (only the build catches that), and the source
+delta removed in a different file (only the check catches that), and the source
 resolution itself can have misread the history it reconciled — here the Step 1
 commit and its audit note make that check cheap, since the recorded reasoning is
-already written down and only needs to hold up, not be re-derived —
-build-verifies on the unstaged tree, writes the audit, and commits the replayed
-commit.
+already written down and only needs to hold up, not be re-derived — runs the
+check settled at the tip, writes the audit, and commits the replayed commit.
 
 Unlike a merge, the sub-agent's commit does **not** conclude the operation —
 this loop owns the continue. After the sub-agent returns and you have applied
@@ -343,9 +346,33 @@ Show the paths that differ:
 git diff --stat $sha HEAD
 ```
 
-- **Generated files** (KPI JSON and similar): take the merge's version with
-  `git checkout $sha -- <paths>`. This agrees with the rule to regenerate and
-  never take a side, because the merge holds the regenerated output.
+Find where each difference comes from, in this order:
+
+1. The difference itself: `git diff $sha HEAD -- <path>`.
+2. What the merge says about the hunk: its message, and its note
+   (`git notes --ref=claude-conflict-resolutions show $sha`), which
+   `resolve-merge-conflicts` writes at each stop. Where there is no note,
+   `git show --remerge-diff $sha -- <path>` shows what the merge changed beyond
+   an automatic merge. It shows nothing useful for a binary file.
+3. The upstream commits on the path since the previous merge:
+   `git log <previous merge>^2..$sha^2 -- <path>`. For the first merge, use
+   `$(git merge-base $sha^1 $sha^2)` in place of `<previous merge>^2`. For a
+   generated file, run it on the files it is generated from: a generated file
+   whose sources did not change can still differ because the merge committed
+   stale output.
+
+Then:
+
+- **Generated files:** a strong indication is a text file that the repo marks
+  binary in `.gitattributes`: `git check-attr binary -- <path>` prints `set`,
+  while `file -b --mime-encoding <path>` prints a text encoding. Weigh that with
+  the cues in `resolve-merge-conflicts`, such as a `DO NOT EDIT` header or a
+  `gen/` path, and with what the project's build generates, such as KPI JSON.
+  Regenerate them from the sources at `HEAD`, as `resolve-merge-conflicts` does
+  for any artifact. Where they still differ from the merge, the merge committed
+  stale output: keep the regenerated files, and tell the user which merge was
+  stale. Those paths then differ from this merge by design, so leave them out of
+  its tree check: `git diff --quiet $sha HEAD -- . ':!<path>'`.
 - **Other files:** send them to the resolver sub-agent or to the user. Do not
   take the merge's version without review.
 
@@ -390,8 +417,11 @@ and the final rebase, preserving the internal merge across one real conflict
 stop. Evidence is still thin for conflict-heavy replays, so verify with
 `git range-diff` afterward and watch the merge commits closely. The
 per-iteration tree check applies only to the linear `$sha^2` loop. For this
-variant, compare the final tree with the old tip:
-`git diff --quiet $(cat /tmp/old-tip) HEAD`.
+variant, run the check against the old tip in "Sanity checks".
+
+The check against the old tip also shows a change that a redone merge lost, and
+each change that exists only in a Step 1 merge, since this variant drops those
+merges (see Pitfalls).
 
 ## Step 3: triage before rebasing
 
@@ -483,6 +513,40 @@ Replace `<old-base>` and `<old-tip>` with your branch's base and tip _before_
 the rebase. Step 2 saved the old tip in `/tmp/old-tip`; use `git reflog` to find
 the base if needed.
 
+For each commit the range-diff shows as changed (`!`), check that its diff still
+does what its message says. A commit whose change upstream already made can
+survive a replay with a leftover from a resolution, such as an import that only
+a later commit uses, where it should have dropped as empty. Point such a commit
+out to the user.
+
+**Check the result's tree against the old tip.** Merge the old tip into
+`origin/HEAD` without touching the working tree (Git 2.38 or later), and
+compare:
+
+```sh
+git merge-tree --write-tree --name-only origin/HEAD $(cat /tmp/old-tip) > /tmp/expected
+test $? -le 1 && git diff --stat $(head -1 /tmp/expected) HEAD
+```
+
+`git merge-tree` exits 1 when the merge conflicts. A higher status means it did
+not merge, and the diff does not run: stop and find out why. Empty output is a
+match only when the diff ran.
+
+The first line of `/tmp/expected` is the tree that merge gives. When it
+conflicts, the lines after it, up to a blank line, list the conflicted paths. On
+those paths the final rebase's own resolutions decide the result, so review them
+through its stops' audits. A conflicted path that no stop's audit covers, for
+example because the final rebase dropped the commit that conflicted, goes to the
+triage below like any other path.
+
+Any other path in the diff is a difference to explain: see "When the tree
+differs from the merge", with `$(head -1 /tmp/expected)` in place of `$sha` in
+its diffs and its tree check, the old tip in its step 2, and
+`$(tail -1 /tmp/merges)^2..origin/HEAD` as the range in its step 3. The loop is
+over, so the fix goes on top: add it as a new commit, or, with
+`--rebase-merges`, amend the redone merge that lost the change. Ask the user
+which one. Then run this check again.
+
 In last-conflict mode the branch is not on `origin/HEAD`, so `origin/HEAD..HEAD`
 is the wrong new range: it also lists the upstream commits after the last
 conflict. Use the commits on top of the last conflicting commit:
@@ -492,7 +556,9 @@ git range-diff <old-base>..<old-tip> $(git rev-parse $(tail -1 /tmp/merges)^2)..
 ```
 
 For the same reason, count the branch commits with
-`git log --oneline $(git rev-parse $(tail -1 /tmp/merges)^2)..HEAD`.
+`git log --oneline $(git rev-parse $(tail -1 /tmp/merges)^2)..HEAD`. The check
+against the old tip does not apply: there is no final rebase, and the loop's
+last tree check already compared the branch with the last merge.
 
 ## Pitfalls
 
