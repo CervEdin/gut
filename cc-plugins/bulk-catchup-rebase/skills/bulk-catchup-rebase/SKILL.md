@@ -346,6 +346,23 @@ Show the paths that differ:
 git diff --stat $sha HEAD
 ```
 
+Find where each difference comes from, in this order:
+
+1. The difference itself: `git diff $sha HEAD -- <path>`.
+2. What the merge says about the hunk: its message, and its note
+   (`git notes --ref=claude-conflict-resolutions show $sha`), which
+   `resolve-merge-conflicts` writes at each stop. Where there is no note,
+   `git show --remerge-diff $sha -- <path>` shows what the merge changed beyond
+   an automatic merge. It shows nothing useful for a binary file.
+3. The upstream commits on the path since the previous merge:
+   `git log <previous merge>^2..$sha^2 -- <path>`. For the first merge, use
+   `$(git merge-base $sha^1 $sha^2)` in place of `<previous merge>^2`. For a
+   generated file, run it on the files it is generated from: a generated file
+   whose sources did not change can still differ because the merge committed
+   stale output.
+
+Then:
+
 - **Generated files** (KPI JSON and similar): take the merge's version with
   `git checkout $sha -- <paths>`. This agrees with the rule to regenerate and
   never take a side, because the merge holds the regenerated output.
