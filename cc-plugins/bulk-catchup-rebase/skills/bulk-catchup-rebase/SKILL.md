@@ -174,20 +174,24 @@ property. Report this and stop; do not rebase. If it fails, continue at Step 1.
 
 If the probe showed conflicts, note what you saw and proceed to Step 1.
 
-**Verify the branch's own build is clean before starting the loop.** If the
-branch is already broken at HEAD, no compile gate during the iterative loop is
-trustworthy — you cannot tell whether a new build break comes from a merge or
-was pre-existing. Ideally every commit on the branch is bisectable, but that is
-not a hard requirement here — what _is_ required is a clean build at the branch
-tip before the loop starts.
+**Check the branch tip before starting the loop.** If the tip already fails, no
+check during the loop is trustworthy — you cannot tell whether a new failure
+comes from a merge or was pre-existing. Ideally every commit on the branch
+passes the project's full check, but that is not a hard requirement here — what
+_is_ required is that the tip passes the check every stop will run.
+
+Settle that check here. Propose a light command to the user, such as a build, a
+typecheck or a fast lint, and run it on the tip as
+`git test --verify='<cmd>' HEAD^!`. Give every stop the same command line. Run
+plain `git test`, the project's full check, only when the user asks for it.
 
 ## Step 1: Iterative merge with rerere
 
 Invoke the `bulk-catchup-merge` skill to run the iterative merge loop. Tell it
 that `bulk-catchup-rebase` is driving and a rebase follows, so that it:
 
-- skips its orientation (Step 0 above already ran the probe and the clean-build
-  check),
+- skips its orientation (Step 0 above already ran the probe and the check at the
+  tip),
 - stops after the loop and returns, and does **not** take its final merge of
   `origin/HEAD` — Step 2 captures the merges the loop committed, and an extra
   merge would change that list,
@@ -300,12 +304,11 @@ replayed, so it is information, not the decision. The check after the iteration
 decides. The sub-agent reads both sides — for a replay it runs the quick sanity
 checks rather than a full re-derivation: rerere matches on text fingerprints, so
 a clean text resolution can still reference a symbol the surrounding upstream
-delta removed in a different file (only the build catches that), and the source
+delta removed in a different file (only the check catches that), and the source
 resolution itself can have misread the history it reconciled — here the Step 1
 commit and its audit note make that check cheap, since the recorded reasoning is
-already written down and only needs to hold up, not be re-derived —
-build-verifies on the unstaged tree, writes the audit, and commits the replayed
-commit.
+already written down and only needs to hold up, not be re-derived — runs the
+check settled at the tip, writes the audit, and commits the replayed commit.
 
 Unlike a merge, the sub-agent's commit does **not** conclude the operation —
 this loop owns the continue. After the sub-agent returns and you have applied
