@@ -506,6 +506,12 @@ Replace `<old-base>` and `<old-tip>` with your branch's base and tip _before_
 the rebase. Step 2 saved the old tip in `/tmp/old-tip`; use `git reflog` to find
 the base if needed.
 
+For each commit the range-diff shows as changed (`!`), check that its diff still
+does what its message says. A commit whose change upstream already made can
+survive a replay with a leftover from a resolution, such as an import that only
+a later commit uses, where it should have dropped as empty. Point such a commit
+out to the user.
+
 **Check the result's tree against the old tip.** Merge the old tip into
 `origin/HEAD` without touching the working tree (Git 2.38 or later), and
 compare:
